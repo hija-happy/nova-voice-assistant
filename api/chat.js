@@ -3,6 +3,7 @@ const SYSTEM_PROMPT =
 
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_HISTORY_LENGTH = 10;
+const MODEL = "gemini-3.5-flash-lite";
 
 export default async function handler(request, response) {
   if (request.method !== "POST") {
@@ -10,7 +11,7 @@ export default async function handler(request, response) {
     return response.status(405).json({ error: "method_not_allowed" });
   }
 
-  const apiKey = process.env.GROQ_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return response.status(503).json({ error: "service_unavailable" });
   }
@@ -35,8 +36,8 @@ export default async function handler(request, response) {
     )
     .slice(-MAX_HISTORY_LENGTH)
     .map(({ role, content }) => ({
-      role,
-      content: content.slice(0, MAX_MESSAGE_LENGTH),
+      role: role === "assistant" ? "model" : "user",
+      parts: [{ text: content.slice(0, MAX_MESSAGE_LENGTH) }],
     }));
 
   const languageInstruction = {
@@ -46,47 +47,65 @@ export default async function handler(request, response) {
   }[language];
 
   try {
-    const groqResponse = await fetch(
-      "https://api.groq.com/openai/v1/chat/completions",
+    const geminiResponse = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${apiKey}`,
+          "x-goog-api-key": apiKey,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "llama-3.3-70b-versatile",
-          messages: [
-            {
-              role: "system",
-              content: languageInstruction
-                ? `${SYSTEM_PROMPT} ${languageInstruction}`
-                : SYSTEM_PROMPT,
-            },
+          systemInstruction: {
+            parts: [
+              {
+                text: languageInstruction
+                  ? `${SYSTEM_PROMPT} ${languageInstruction}`
+                  : SYSTEM_PROMPT,
+              },
+            ],
+          },
+          contents: [
             ...recentHistory,
-            { role: "user", content: message.trim() },
+            { role: "user", parts: [{ text: message.trim() }] },
           ],
-          temperature: 0.7,
-          max_tokens: 300,
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 300,
+          },
         }),
       }
     );
 
-    if (!groqResponse.ok) {
-      const status = groqResponse.status === 429 ? 429 : 502;
-      return response.status(status).json({
-        error: status === 429 ? "rate_limit" : "upstream_error",
-      });
+    if (!geminiResponse.ok) {
+      const error =
+        geminiResponse.status === 429
+          ? "rate_limit"
+          : geminiResponse.status === 401 || geminiResponse.status === 403
+            ? "invalid_api_key"
+            : geminiResponse.status === 404
+              ? "model_unavailable"
+              : "upstream_error";
+      const status = geminiResponse.status === 429 ? 429 : 502;
+      console.error(`Gemini API request failed with HTTP ${geminiResponse.status}.`);
+      return response.status(status).json({ error });
     }
 
-    const result = await groqResponse.json();
-    const reply = result.choices?.[0]?.message?.content;
+    const result = await geminiResponse.json();
+    const reply = result.candidates?.[0]?.content?.parts
+      ?.map((part) => (typeof part.text === "string" ? part.text : ""))
+      .join("");
     if (typeof reply !== "string" || !reply.trim()) {
       return response.status(502).json({ error: "upstream_error" });
     }
 
     return response.status(200).json({ reply: reply.trim() });
-  } catch {
-    return response.status(502).json({ error: "upstream_error" });
+  } catch (error) {
+    const causeCode =
+      error && typeof error === "object" && "cause" in error
+        ? error.cause?.code
+        : undefined;
+    console.error("Gemini API request failed before receiving a response.", causeCode || "network error");
+    return response.status(502).json({ error: "network_error" });
   }
 }

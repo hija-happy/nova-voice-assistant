@@ -11,7 +11,11 @@ const ERROR_MESSAGES = {
   no_microphone: "I can't access a microphone. Check your device and browser settings.",
   unsupported: "Speech recognition is not supported in this browser. Try Chrome on desktop or Android.",
   no_speech: "I didn't catch that. Tap the microphone and try again.",
-  api: "I couldn't reach Nova's brain just now. Please try again.",
+  api: "I couldn't reach Nova's AI service just now. Please try again.",
+  service_unavailable: "GEMINI_API_KEY is missing. Add it to .env and restart the local server.",
+  invalid_api_key: "Google rejected the API key. Check GEMINI_API_KEY in .env.",
+  model_unavailable: "The configured Gemini model is unavailable. Try again later.",
+  network_error: "The local server couldn't reach Gemini. Check the computer's connection and try again.",
   rate_limit: "Nova is getting a lot of requests. Please wait a moment and try again.",
   network: "A network issue interrupted the request. Check your connection and try again.",
 };
@@ -91,10 +95,13 @@ function App() {
       const result = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        if (response.status === 429 || result.error === "rate_limit") {
-          throw new Error("rate_limit");
-        }
-        throw new Error("api");
+        throw new Error(
+          response.status === 429 || result.error === "rate_limit"
+            ? "rate_limit"
+            : ERROR_MESSAGES[result.error]
+              ? result.error
+              : "api"
+        );
       }
       if (typeof result.reply !== "string" || !result.reply.trim()) {
         throw new Error("api");
@@ -335,7 +342,7 @@ function App() {
 
       <footer className="footer">
         <span className="powered-dot" />
-        <span>POWERED BY GROQ</span>
+        <span>POWERED BY GEMINI</span>
         <span className="footer-divider">·</span>
         <span>VOICE BY YOUR BROWSER</span>
       </footer>
