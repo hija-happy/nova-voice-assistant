@@ -31,6 +31,7 @@ function App() {
   const [messages, setMessages] = useState([]);
   const [error, setError] = useState("");
   const recognitionRef = useRef(null);
+  const listeningRef = useRef(false);
   const finalTranscriptRef = useRef("");
   const recognitionErrorRef = useRef(false);
   const messagesRef = useRef([]);
@@ -46,7 +47,12 @@ function App() {
 
   useEffect(
     () => () => {
-      recognitionRef.current?.abort();
+      listeningRef.current = false;
+      if (recognitionRef.current) {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.abort();
+      }
       window.speechSynthesis?.cancel();
     },
     []
@@ -131,65 +137,77 @@ function App() {
     setTranscript("");
     finalTranscriptRef.current = "";
     recognitionErrorRef.current = false;
+    listeningRef.current = true;
 
-    const recognition = new SpeechRecognition();
-    recognition.lang = language.code;
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognitionRef.current = recognition;
+    function beginRecognition() {
+      const recognition = new SpeechRecognition();
+      recognition.lang = language.code;
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognitionRef.current = recognition;
 
-    recognition.onresult = (event) => {
-      let interim = "";
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        const result = event.results[index];
-        const text = result[0].transcript;
-        if (result.isFinal) {
-          finalTranscriptRef.current += `${text} `;
-        } else {
-          interim += text;
+      recognition.onresult = (event) => {
+        let interim = "";
+        for (let index = event.resultIndex; index < event.results.length; index += 1) {
+          const result = event.results[index];
+          const text = result[0].transcript;
+          if (result.isFinal) {
+            finalTranscriptRef.current += `${text} `;
+          } else {
+            interim += text;
+          }
         }
-      }
-      setTranscript(`${finalTranscriptRef.current}${interim}`.trim());
-    };
+        setTranscript(`${finalTranscriptRef.current}${interim}`.trim());
+      };
 
-    recognition.onerror = (event) => {
-      recognitionErrorRef.current = true;
-      const message =
-        event.error === "not-allowed" || event.error === "service-not-allowed"
-          ? ERROR_MESSAGES.not_allowed
-          : event.error === "no-speech"
-            ? ERROR_MESSAGES.no_speech
+      recognition.onerror = (event) => {
+        if (event.error === "no-speech") return;
+
+        recognitionErrorRef.current = true;
+        listeningRef.current = false;
+        const message =
+          event.error === "not-allowed" || event.error === "service-not-allowed"
+            ? ERROR_MESSAGES.not_allowed
             : event.error === "audio-capture"
               ? ERROR_MESSAGES.no_microphone
-            : event.error === "network"
-              ? ERROR_MESSAGES.network
               : ERROR_MESSAGES.network;
-      setError(message);
-      setStatus("idle");
-    };
+        setError(message);
+        setStatus("idle");
+      };
 
-    recognition.onend = () => {
-      recognitionRef.current = null;
-      const spokenText = finalTranscriptRef.current.trim();
-      setTranscript("");
-      setStatus("idle");
-      if (spokenText) void sendMessage(spokenText);
-      else if (!recognitionErrorRef.current) setError(ERROR_MESSAGES.no_speech);
-    };
+      recognition.onend = () => {
+        if (recognitionRef.current !== recognition) return;
+        if (listeningRef.current) {
+          beginRecognition();
+          return;
+        }
 
-    try {
-      recognition.start();
-      setStatus("listening");
-    } catch (startError) {
-      recognitionRef.current = null;
-      setStatus("idle");
-      setError(ERROR_MESSAGES.network);
-      console.error("Speech recognition could not start:", startError);
+        recognitionRef.current = null;
+        const spokenText = finalTranscriptRef.current.trim();
+        setTranscript("");
+        setStatus("idle");
+        if (spokenText) void sendMessage(spokenText);
+        else if (!recognitionErrorRef.current) setError(ERROR_MESSAGES.no_speech);
+      };
+
+      try {
+        recognition.start();
+        setStatus("listening");
+      } catch (startError) {
+        if (recognitionRef.current === recognition) recognitionRef.current = null;
+        listeningRef.current = false;
+        setStatus("idle");
+        setError(ERROR_MESSAGES.network);
+        console.error("Speech recognition could not start:", startError);
+      }
     }
+
+    beginRecognition();
   }
 
   function toggleListening() {
     if (status === "listening") {
+      listeningRef.current = false;
       recognitionRef.current?.stop();
       return;
     }
@@ -200,7 +218,9 @@ function App() {
 
   function changeLanguage(event) {
     if (recognitionRef.current) {
+      listeningRef.current = false;
       recognitionRef.current.onend = null;
+      recognitionRef.current.onerror = null;
       recognitionRef.current.abort();
       recognitionRef.current = null;
     }
@@ -262,9 +282,9 @@ function App() {
           <h1>{statusLabels[status]}</h1>
           <p className="helper-text">
             {status === "idle"
-              ? "Tap the microphone and ask me anything."
+              ? "Tap once to listen, then tap again when you're done."
               : status === "listening"
-                ? "Go ahead, I'm all ears."
+                ? "I'm listening until you tap the microphone again."
                 : status === "thinking"
                   ? "Putting a thought together…"
                   : "One moment, I'm speaking."}
@@ -291,7 +311,7 @@ function App() {
           </span>
         </button>
         <span className="mic-hint">
-          {status === "listening" ? "TAP TO FINISH" : "TAP TO SPEAK"}
+          {status === "listening" ? "TAP MIC TO SEND" : "TAP MIC TO START"}
         </span>
 
         {status === "speaking" && (
