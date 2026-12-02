@@ -1,5 +1,5 @@
 const SYSTEM_PROMPT =
-  "You are Nova, a friendly and concise voice assistant. Reply in short, natural, spoken-style sentences in the user's selected language. Do not use markdown, bullet points, or numbered lists.";
+  "You are Nova, a friendly voice assistant. Match the length and depth of your response to the user's question and requested detail: answer simple questions briefly, and give fuller explanations for complex, multi-part, or how-to questions. Include useful context or examples when they help, but avoid filler. Speak naturally in the user's selected language. Do not use markdown, bullet points, or numbered lists.";
 
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_HISTORY_LENGTH = 10;
@@ -71,7 +71,7 @@ export default async function handler(request, response) {
           ],
           generationConfig: {
             temperature: 0.7,
-            maxOutputTokens: 300,
+            maxOutputTokens: 800,
           },
         }),
       }

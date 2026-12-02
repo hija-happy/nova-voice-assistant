@@ -5,6 +5,7 @@ const LANGUAGES = [
   { code: "ml-IN", label: "Malayalam" },
   { code: "hi-IN", label: "Hindi" },
 ];
+const SILENCE_SUBMIT_DELAY_MS = 1000;
 
 const ERROR_MESSAGES = {
   not_allowed: "Microphone access is blocked. Allow microphone access in your browser settings.",
@@ -27,15 +28,30 @@ function getSpeechRecognition() {
 function App() {
   const [language, setLanguage] = useState(LANGUAGES[0]);
   const [status, setStatus] = useState("idle");
+  const [autoListen, setAutoListen] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [messages, setMessages] = useState([]);
   const [error, setError] = useState("");
   const recognitionRef = useRef(null);
   const listeningRef = useRef(false);
+  const silenceTimeoutRef = useRef(null);
+  const submitAfterSilenceRef = useRef(false);
   const finalTranscriptRef = useRef("");
   const recognitionErrorRef = useRef(false);
   const messagesRef = useRef([]);
   const conversationRef = useRef(null);
+
+  function clearSilenceTimeout() {
+    if (silenceTimeoutRef.current !== null) {
+      window.clearTimeout(silenceTimeoutRef.current);
+      silenceTimeoutRef.current = null;
+    }
+  }
+
+  function setListeningMode(enabled) {
+    listeningRef.current = enabled;
+    setAutoListen(enabled);
+  }
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -48,6 +64,7 @@ function App() {
   useEffect(
     () => () => {
       listeningRef.current = false;
+      clearSilenceTimeout();
       if (recognitionRef.current) {
         recognitionRef.current.onend = null;
         recognitionRef.current.onerror = null;
@@ -69,13 +86,20 @@ function App() {
   function speakReply(text) {
     if (!("speechSynthesis" in window)) {
       setStatus("idle");
+      if (listeningRef.current) startListening(true);
       return;
     }
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = language.code;
-    utterance.onend = () => setStatus("idle");
-    utterance.onerror = () => setStatus("idle");
+    utterance.onend = () => {
+      setStatus("idle");
+      if (listeningRef.current) startListening(true);
+    };
+    utterance.onerror = () => {
+      setStatus("idle");
+      if (listeningRef.current) startListening(true);
+    };
     setStatus("speaking");
     window.speechSynthesis.speak(utterance);
   }
@@ -122,24 +146,31 @@ function App() {
           : ERROR_MESSAGES[requestError.message] || ERROR_MESSAGES.api;
       setError(message);
       setStatus("idle");
+      if (listeningRef.current) startListening(true);
     }
   }
 
-  function startListening() {
+  function startListening(preserveError = false) {
     const SpeechRecognition = getSpeechRecognition();
     if (!SpeechRecognition) {
+      setListeningMode(false);
       setError(ERROR_MESSAGES.unsupported);
       return;
     }
+    if (listeningRef.current && recognitionRef.current) return;
 
     window.speechSynthesis?.cancel();
-    setError("");
+    if (!preserveError) setError("");
     setTranscript("");
     finalTranscriptRef.current = "";
     recognitionErrorRef.current = false;
-    listeningRef.current = true;
+    submitAfterSilenceRef.current = false;
+    clearSilenceTimeout();
+    setListeningMode(true);
 
     function beginRecognition() {
+      if (!listeningRef.current) return;
+
       const recognition = new SpeechRecognition();
       recognition.lang = language.code;
       recognition.continuous = true;
@@ -148,23 +179,35 @@ function App() {
 
       recognition.onresult = (event) => {
         let interim = "";
+        let hasFinalResult = false;
         for (let index = event.resultIndex; index < event.results.length; index += 1) {
           const result = event.results[index];
           const text = result[0].transcript;
           if (result.isFinal) {
             finalTranscriptRef.current += `${text} `;
+            hasFinalResult = true;
           } else {
             interim += text;
           }
         }
         setTranscript(`${finalTranscriptRef.current}${interim}`.trim());
+
+        clearSilenceTimeout();
+        if (hasFinalResult && !interim.trim()) {
+          silenceTimeoutRef.current = window.setTimeout(() => {
+            if (!listeningRef.current || recognitionRef.current !== recognition) return;
+            submitAfterSilenceRef.current = true;
+            recognition.stop();
+          }, SILENCE_SUBMIT_DELAY_MS);
+        }
       };
 
       recognition.onerror = (event) => {
         if (event.error === "no-speech") return;
 
         recognitionErrorRef.current = true;
-        listeningRef.current = false;
+        setListeningMode(false);
+        clearSilenceTimeout();
         const message =
           event.error === "not-allowed" || event.error === "service-not-allowed"
             ? ERROR_MESSAGES.not_allowed
@@ -177,17 +220,23 @@ function App() {
 
       recognition.onend = () => {
         if (recognitionRef.current !== recognition) return;
-        if (listeningRef.current) {
-          beginRecognition();
-          return;
-        }
-
         recognitionRef.current = null;
+        clearSilenceTimeout();
         const spokenText = finalTranscriptRef.current.trim();
-        setTranscript("");
-        setStatus("idle");
-        if (spokenText) void sendMessage(spokenText);
-        else if (!recognitionErrorRef.current) setError(ERROR_MESSAGES.no_speech);
+        const shouldSubmit = submitAfterSilenceRef.current || Boolean(spokenText);
+        submitAfterSilenceRef.current = false;
+
+        if (shouldSubmit && spokenText) {
+          finalTranscriptRef.current = "";
+          setTranscript("");
+          void sendMessage(spokenText);
+        } else if (listeningRef.current) {
+          beginRecognition();
+        } else {
+          setTranscript("");
+          setStatus("idle");
+          if (!recognitionErrorRef.current) setError(ERROR_MESSAGES.no_speech);
+        }
       };
 
       try {
@@ -195,7 +244,7 @@ function App() {
         setStatus("listening");
       } catch (startError) {
         if (recognitionRef.current === recognition) recognitionRef.current = null;
-        listeningRef.current = false;
+        setListeningMode(false);
         setStatus("idle");
         setError(ERROR_MESSAGES.network);
         console.error("Speech recognition could not start:", startError);
@@ -206,19 +255,23 @@ function App() {
   }
 
   function toggleListening() {
-    if (status === "listening") {
-      listeningRef.current = false;
+    if (status === "thinking") return;
+    if (listeningRef.current) {
+      setListeningMode(false);
+      clearSilenceTimeout();
+      submitAfterSilenceRef.current = false;
       recognitionRef.current?.stop();
       return;
     }
-    if (status === "thinking") return;
     if (status === "speaking") window.speechSynthesis?.cancel();
     startListening();
   }
 
   function changeLanguage(event) {
     if (recognitionRef.current) {
-      listeningRef.current = false;
+      setListeningMode(false);
+      clearSilenceTimeout();
+      submitAfterSilenceRef.current = false;
       recognitionRef.current.onend = null;
       recognitionRef.current.onerror = null;
       recognitionRef.current.abort();
@@ -233,6 +286,7 @@ function App() {
   function stopSpeaking() {
     window.speechSynthesis?.cancel();
     setStatus("idle");
+    if (listeningRef.current) startListening(true);
   }
 
   const statusLabels = {
@@ -282,9 +336,9 @@ function App() {
           <h1>{statusLabels[status]}</h1>
           <p className="helper-text">
             {status === "idle"
-              ? "Tap once to listen, then tap again when you're done."
+              ? "Tap once to start listening. Pause to send your words."
               : status === "listening"
-                ? "I'm listening until you tap the microphone again."
+                ? "Speak naturally. I'll send after a short pause."
                 : status === "thinking"
                   ? "Putting a thought together…"
                   : "One moment, I'm speaking."}
@@ -302,16 +356,20 @@ function App() {
           className={`mic-button mic-${status}`}
           type="button"
           onClick={toggleListening}
-          aria-label={status === "listening" ? "Stop listening" : "Start listening"}
-          aria-pressed={status === "listening"}
+          aria-label={autoListen ? "Stop listening" : "Start listening"}
+          aria-pressed={autoListen}
           disabled={status === "thinking"}
         >
           <span className="mic-button-inner">
-            {status === "listening" ? <StopIcon /> : <MicIcon />}
+            {autoListen ? <StopIcon /> : <MicIcon />}
           </span>
         </button>
         <span className="mic-hint">
-          {status === "listening" ? "TAP MIC TO SEND" : "TAP MIC TO START"}
+          {autoListen
+            ? status === "listening"
+              ? "PAUSE TO SEND"
+              : "TAP MIC TO STOP"
+            : "TAP MIC TO START"}
         </span>
 
         {status === "speaking" && (

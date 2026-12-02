@@ -5,7 +5,8 @@ Nova is a mobile-friendly voice assistant built with React and Vite. It uses the
 ## Features
 
 - Speech input and spoken responses in English, Malayalam, and Hindi
-- Tap the microphone to start; tap again to finish and send your full turn
+- Tap the microphone once to listen continuously; speech sends after a brief pause, then listening resumes after Nova replies
+- Tap the microphone again to stop listening
 - Live speech transcript and visible conversation history
 - Gemini API responses using `gemini-3.5-flash-lite`
 - Friendly handling for microphone, network, and API errors
