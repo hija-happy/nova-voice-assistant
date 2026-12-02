@@ -1,0 +1,17 @@
+{
+  "name": "Nova Voice Assistant",
+  "short_name": "Nova",
+  "description": "A free, browser-based voice assistant.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090b10",
+  "theme_color": "#090b10",
+  "icons": [
+    {
+      "src": "/nova-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
