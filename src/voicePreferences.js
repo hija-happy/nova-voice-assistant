@@ -1,11 +1,17 @@
 export const VOICE_PREFERENCES_KEY = "nova-voice-preferences-v1";
 
+const SUPPORTED_PREFERENCE_LANGUAGES = new Set(["en-US", "ml-IN", "hi-IN"]);
+
 export const DEFAULT_VOICE_PREFERENCES = {
   autoListenEnabled: true,
   voiceURI: "",
   rate: 1,
   pitch: 1,
   volume: 1,
+  language: "en-US",
+  autoDetectLanguage: true,
+  webSearchEnabled: false,
+  silenceDelayMs: 1000,
 };
 
 function isValidPreferences(preferences) {
@@ -22,7 +28,13 @@ function isValidPreferences(preferences) {
     preferences.pitch <= 2 &&
     Number.isFinite(preferences.volume) &&
     preferences.volume >= 0 &&
-    preferences.volume <= 1
+    preferences.volume <= 1 &&
+    SUPPORTED_PREFERENCE_LANGUAGES.has(preferences.language) &&
+    typeof preferences.autoDetectLanguage === "boolean" &&
+    typeof preferences.webSearchEnabled === "boolean" &&
+    Number.isFinite(preferences.silenceDelayMs) &&
+    preferences.silenceDelayMs >= 500 &&
+    preferences.silenceDelayMs <= 3000
   );
 }
 
@@ -30,7 +42,15 @@ export function loadVoicePreferences(storage) {
   const savedPreferences = storage.getItem(VOICE_PREFERENCES_KEY);
   if (savedPreferences === null) return { ...DEFAULT_VOICE_PREFERENCES };
 
-  const preferences = JSON.parse(savedPreferences);
+  const parsed = JSON.parse(savedPreferences);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Saved voice preferences have an invalid format.");
+  }
+
+  const preferences = {
+    ...DEFAULT_VOICE_PREFERENCES,
+    ...parsed,
+  };
   if (!isValidPreferences(preferences)) {
     throw new Error("Saved voice preferences have an invalid format.");
   }
@@ -38,8 +58,19 @@ export function loadVoicePreferences(storage) {
 }
 
 export function saveVoicePreferences(storage, preferences) {
-  if (!isValidPreferences(preferences)) {
+  if (
+    preferences === null ||
+    typeof preferences !== "object" ||
+    Array.isArray(preferences)
+  ) {
     throw new TypeError("Only valid voice preferences can be saved.");
   }
-  storage.setItem(VOICE_PREFERENCES_KEY, JSON.stringify(preferences));
+  const normalized = {
+    ...DEFAULT_VOICE_PREFERENCES,
+    ...preferences,
+  };
+  if (!isValidPreferences(normalized)) {
+    throw new TypeError("Only valid voice preferences can be saved.");
+  }
+  storage.setItem(VOICE_PREFERENCES_KEY, JSON.stringify(normalized));
 }

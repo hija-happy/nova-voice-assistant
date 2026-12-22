@@ -12,6 +12,7 @@ import {
   extractCompleteSentences,
 } from "./chatStream.js";
 import {
+  DEFAULT_VOICE_PREFERENCES,
   loadVoicePreferences,
   saveVoicePreferences,
 } from "./voicePreferences.js";
@@ -36,7 +37,6 @@ const LANGUAGES = [
   { code: "ml-IN", label: "Malayalam" },
   { code: "hi-IN", label: "Hindi" },
 ];
-const SILENCE_SUBMIT_DELAY_MS = 1000;
 const EMPTY_MESSAGES = [];
 
 function getSpeechRecognition() {
@@ -53,27 +53,13 @@ function voiceSupportsLanguage(voice, languageCode) {
 }
 
 function App() {
-  const [language, setLanguage] = useState(LANGUAGES[0]);
-  const [status, setStatus] = useState("idle");
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [autoListen, setAutoListen] = useState(false);
-  const [autoDetectLanguage, setAutoDetectLanguage] = useState(true);
-  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
-  const [transcript, setTranscript] = useState("");
-  const [messageDraft, setMessageDraft] = useState("");
   const [initialVoicePreferences] = useState(() => {
     try {
       return { preferences: loadVoicePreferences(window.localStorage), error: "" };
     } catch (loadError) {
       console.error("Could not load voice preferences:", loadError);
       return {
-        preferences: {
-          autoListenEnabled: true,
-          voiceURI: "",
-          rate: 1,
-          pitch: 1,
-          volume: 1,
-        },
+        preferences: { ...DEFAULT_VOICE_PREFERENCES },
         error: "Saved voice preferences couldn't be loaded; defaults are active.",
       };
     }
@@ -84,6 +70,23 @@ function App() {
   const [voicePreferencesError, setVoicePreferencesError] = useState(
     initialVoicePreferences.error
   );
+  const [language, setLanguage] = useState(
+    () =>
+      LANGUAGES.find(
+        (item) => item.code === initialVoicePreferences.preferences.language
+      ) || LANGUAGES[0]
+  );
+  const [status, setStatus] = useState("idle");
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [autoListen, setAutoListen] = useState(false);
+  const [autoDetectLanguage, setAutoDetectLanguage] = useState(
+    initialVoicePreferences.preferences.autoDetectLanguage
+  );
+  const [webSearchEnabled, setWebSearchEnabled] = useState(
+    initialVoicePreferences.preferences.webSearchEnabled
+  );
+  const [transcript, setTranscript] = useState("");
+  const [messageDraft, setMessageDraft] = useState("");
   const [availableVoices, setAvailableVoices] = useState([]);
   const [initialHistory] = useState(() => {
     try {
@@ -135,6 +138,7 @@ function App() {
   const streamSpeechQueueRef = useRef([]);
   const streamSpeechActiveRef = useRef(false);
   const streamFinishedRef = useRef(false);
+  const speechWatchdogRef = useRef(null);
   const listeningRef = useRef(false);
   const silenceTimeoutRef = useRef(null);
   const submitAfterSilenceRef = useRef(false);
@@ -155,7 +159,15 @@ function App() {
     }
   }
 
+  function clearSpeechWatchdog() {
+    if (speechWatchdogRef.current !== null) {
+      window.clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+  }
+
   function cancelSpeech() {
+    clearSpeechWatchdog();
     streamSpeechQueueRef.current = [];
     streamSpeechActiveRef.current = false;
     if (utteranceRef.current) {
@@ -390,6 +402,7 @@ function App() {
 
     const finishUtterance = (event) => {
       if (utteranceRef.current !== utterance) return;
+      clearSpeechWatchdog();
       utteranceRef.current = null;
       streamSpeechActiveRef.current = false;
       if (
@@ -407,6 +420,21 @@ function App() {
     };
     utterance.onend = () => finishUtterance();
     utterance.onerror = (event) => finishUtterance(event);
+
+    clearSpeechWatchdog();
+    const watchdogMs = Math.max(
+      12000,
+      Math.min(
+        45000,
+        Math.ceil((sentence.length * 160) / Math.max(0.5, preferences.rate)) +
+          6000
+      )
+    );
+    speechWatchdogRef.current = window.setTimeout(() => {
+      if (utteranceRef.current !== utterance) return;
+      window.speechSynthesis?.cancel();
+      finishUtterance();
+    }, watchdogMs);
 
     try {
       window.speechSynthesis.speak(utterance);
@@ -638,7 +666,7 @@ function App() {
             if (!listeningRef.current || recognitionRef.current !== recognition) return;
             submitAfterSilenceRef.current = true;
             recognition.stop();
-          }, SILENCE_SUBMIT_DELAY_MS);
+          }, voicePreferencesRef.current.silenceDelayMs);
         }
       };
 
@@ -715,7 +743,10 @@ function App() {
     cancelSpeech();
     setStatus("idle");
     setTranscript("");
-    setLanguage(LANGUAGES.find((item) => item.code === event.target.value));
+    const nextLanguage =
+      LANGUAGES.find((item) => item.code === event.target.value) || LANGUAGES[0];
+    setLanguage(nextLanguage);
+    updateVoicePreference("language", nextLanguage.code);
   }
 
   function stopSpeaking() {
@@ -1073,6 +1104,28 @@ function App() {
                 }
               />
             </label>
+            <label className="settings-range">
+              <span>
+                Pause before sending{" "}
+                <output>
+                  {(voicePreferences.silenceDelayMs / 1000).toFixed(2)}s
+                </output>
+              </span>
+              <input
+                aria-label="Pause before sending"
+                type="range"
+                min="500"
+                max="3000"
+                step="250"
+                value={voicePreferences.silenceDelayMs}
+                onChange={(event) =>
+                  updateVoicePreference(
+                    "silenceDelayMs",
+                    Number(event.target.value)
+                  )
+                }
+              />
+            </label>
             <label className="settings-toggle">
               <input
                 type="checkbox"
@@ -1091,8 +1144,10 @@ function App() {
                 type="checkbox"
                 checked={autoDetectLanguage}
                 onChange={(event) => {
-                  autoDetectLanguageRef.current = event.target.checked;
-                  setAutoDetectLanguage(event.target.checked);
+                  const checked = event.target.checked;
+                  autoDetectLanguageRef.current = checked;
+                  setAutoDetectLanguage(checked);
+                  updateVoicePreference("autoDetectLanguage", checked);
                 }}
               />
               <span>Auto-detect reply language</span>
@@ -1105,8 +1160,10 @@ function App() {
                 type="checkbox"
                 checked={webSearchEnabled}
                 onChange={(event) => {
-                  webSearchEnabledRef.current = event.target.checked;
-                  setWebSearchEnabled(event.target.checked);
+                  const checked = event.target.checked;
+                  webSearchEnabledRef.current = checked;
+                  setWebSearchEnabled(checked);
+                  updateVoicePreference("webSearchEnabled", checked);
                 }}
               />
               <span>Use live web search for answers</span>
