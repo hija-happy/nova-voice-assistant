@@ -128,6 +128,7 @@ function App() {
   );
   const messages = activeConversation?.messages || EMPTY_MESSAGES;
   const recognitionRef = useRef(null);
+  const bargeInRecognitionRef = useRef(null);
   const utteranceRef = useRef(null);
   const requestInFlightRef = useRef(false);
   const responseAbortControllerRef = useRef(null);
@@ -169,7 +170,71 @@ function App() {
     }
   }
 
+  function stopBargeInListener() {
+    if (bargeInRecognitionRef.current) {
+      bargeInRecognitionRef.current.onresult = null;
+      bargeInRecognitionRef.current.onerror = null;
+      bargeInRecognitionRef.current.onend = null;
+      bargeInRecognitionRef.current.abort();
+      bargeInRecognitionRef.current = null;
+    }
+  }
+
+  function startBargeInListener(responseId) {
+    if (
+      !listeningRef.current ||
+      !voicePreferencesRef.current.bargeInEnabled ||
+      bargeInRecognitionRef.current ||
+      recognitionRef.current
+    ) {
+      return;
+    }
+    const SpeechRecognition = getSpeechRecognition();
+    if (!SpeechRecognition) return;
+
+    const bargeIn = new SpeechRecognition();
+    bargeIn.lang = language.code;
+    bargeIn.continuous = true;
+    bargeIn.interimResults = true;
+    bargeInRecognitionRef.current = bargeIn;
+
+    bargeIn.onresult = (event) => {
+      if (
+        bargeInRecognitionRef.current !== bargeIn ||
+        responseId !== responseIdRef.current
+      ) {
+        return;
+      }
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        if (event.results[i][0]?.transcript?.trim()) {
+          stopBargeInListener();
+          stopResponse(true);
+          return;
+        }
+      }
+    };
+    bargeIn.onerror = () => {
+      if (bargeInRecognitionRef.current === bargeIn) {
+        bargeInRecognitionRef.current = null;
+      }
+    };
+    bargeIn.onend = () => {
+      if (bargeInRecognitionRef.current === bargeIn) {
+        bargeInRecognitionRef.current = null;
+      }
+    };
+
+    try {
+      bargeIn.start();
+    } catch {
+      if (bargeInRecognitionRef.current === bargeIn) {
+        bargeInRecognitionRef.current = null;
+      }
+    }
+  }
+
   function cancelSpeech() {
+    stopBargeInListener();
     clearSpeechWatchdog();
     streamSpeechQueueRef.current = [];
     streamSpeechActiveRef.current = false;
@@ -255,6 +320,7 @@ function App() {
         recognitionRef.current.onerror = null;
         recognitionRef.current.abort();
       }
+      stopBargeInListener();
       cancelSpeech();
     },
     []
@@ -422,7 +488,10 @@ function App() {
     };
 
     utterance.onstart = () => {
-      if (responseId === responseIdRef.current) setStatus("speaking");
+      if (responseId === responseIdRef.current) {
+        setStatus("speaking");
+        startBargeInListener(responseId);
+      }
     };
     utterance.onend = () => finishUtterance();
     utterance.onerror = (event) => finishUtterance(event);
@@ -1110,12 +1179,16 @@ function App() {
           <h1>{statusLabels[status]}</h1>
           <p className="helper-text">
             {status === "idle"
-              ? "Tap once to start listening. Pause to send your words."
+              ? "Tap once to start hands-free talk & pause."
               : status === "listening"
-                ? "Speak naturally. I'll send after a short pause."
+                ? autoListen && voicePreferences.autoListenEnabled
+                  ? "Hands-free active — speak naturally, pause to send."
+                  : "Speak naturally. I'll send after a short pause."
                 : status === "thinking"
                   ? "Putting a thought together…"
-                  : "One moment, I'm speaking."}
+                  : voicePreferences.bargeInEnabled && autoListen
+                    ? "Speaking — start talking to interrupt."
+                    : "One moment, I'm speaking."}
           </p>
         </div>
 
