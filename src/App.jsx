@@ -120,6 +120,8 @@ function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [renamingId, setRenamingId] = useState(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [copiedMessageIndex, setCopiedMessageIndex] = useState(null);
+  const copyFeedbackTimeoutRef = useRef(null);
   const activeConversation = conversationData.conversations.find(
     (conversation) => conversation.id === conversationData.activeConversationId
   );
@@ -244,6 +246,9 @@ function App() {
     () => () => {
       listeningRef.current = false;
       clearSilenceTimeout();
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current);
+      }
       if (recognitionRef.current) {
         recognitionRef.current.onend = null;
         recognitionRef.current.onerror = null;
@@ -947,6 +952,64 @@ function App() {
     window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
   }
 
+  async function copyMessage(content, index) {
+    if (!content || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMessageIndex(index);
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current);
+      }
+      copyFeedbackTimeoutRef.current = window.setTimeout(() => {
+        setCopiedMessageIndex(null);
+        copyFeedbackTimeoutRef.current = null;
+      }, 1500);
+    } catch (copyError) {
+      console.error("Could not copy message:", copyError);
+    }
+  }
+
+  function replayMessage(content) {
+    const text = content.trim();
+    if (!text || isGenerating) return;
+    cancelSpeech();
+    const responseId = responseIdRef.current + 1;
+    responseIdRef.current = responseId;
+    streamFinishedRef.current = true;
+    const { sentences, remainder } = extractCompleteSentences(text);
+    for (const sentence of sentences) {
+      enqueueSpeechSentence(sentence, responseId, language.code);
+    }
+    if (remainder.trim()) {
+      enqueueSpeechSentence(remainder.trim(), responseId, language.code);
+    }
+  }
+
+  function regenerateLastResponse() {
+    if (!activeConversation || isGenerating || requestInFlightRef.current) return;
+    const lastUserIndex = activeConversation.messages.findLastIndex(
+      (message) => message.role === "user"
+    );
+    if (lastUserIndex === -1) return;
+
+    const lastUserContent = activeConversation.messages[lastUserIndex].content;
+    const priorMessages = activeConversation.messages.slice(0, lastUserIndex);
+    messagesRef.current = priorMessages;
+    setConversationData((current) => ({
+      ...current,
+      conversations: current.conversations.map((conversation) =>
+        conversation.id === activeConversation.id
+          ? {
+              ...conversation,
+              messages: priorMessages,
+              updatedAt: new Date().toISOString(),
+            }
+          : conversation
+      ),
+    }));
+    void sendMessage(lastUserContent);
+  }
+
   const statusLabels = {
     idle: "Ready when you are",
     listening: "Listening",
@@ -1459,6 +1522,39 @@ function App() {
                           </li>
                         ))}
                       </ul>
+                    </div>
+                  )}
+                  {message.content && (
+                    <div className="message-actions">
+                      <button
+                        type="button"
+                        onClick={() => copyMessage(message.content, index)}
+                        aria-label={`Copy ${message.role} message`}
+                      >
+                        {copiedMessageIndex === index ? "Copied" : "Copy"}
+                      </button>
+                      {message.role === "assistant" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => replayMessage(message.content)}
+                            disabled={isGenerating}
+                            aria-label="Replay assistant message"
+                          >
+                            Replay
+                          </button>
+                          {index === messages.length - 1 && (
+                            <button
+                              type="button"
+                              onClick={regenerateLastResponse}
+                              disabled={isGenerating}
+                              aria-label="Regenerate assistant response"
+                            >
+                              Regenerate
+                            </button>
+                          )}
+                        </>
+                      )}
                     </div>
                   )}
                 </div>

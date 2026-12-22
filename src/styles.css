@@ -890,6 +890,33 @@ button {
   min-width: 0;
 }
 
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.message-actions button {
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  color: #9ba5af;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.message-actions button:hover:not(:disabled) {
+  border-color: rgba(118, 228, 210, 0.35);
+  color: #d8eeeb;
+}
+
+.message-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 .message-sources {
   margin: 8px 0 0 2px;
   color: #78838d;
