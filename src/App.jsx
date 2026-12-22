@@ -18,14 +18,15 @@ import {
 } from "./voicePreferences.js";
 import {
   DEFAULT_PERSONALITY,
-  PERSONALITIES,
   isPersonality,
 } from "./personality.js";
 import {
   DEFAULT_RESPONSE_LENGTH,
-  RESPONSE_LENGTHS,
   isResponseLength,
 } from "./responseLength.js";
+import VoiceSettingsPanel from "./components/VoiceSettingsPanel.jsx";
+import HistoryPanel from "./components/HistoryPanel.jsx";
+import MessageList from "./components/MessageList.jsx";
 import {
   ERROR_MESSAGES,
   getChatRequestErrorMessage,
@@ -1048,308 +1049,49 @@ function App() {
           </select>
           <span className="chevron" aria-hidden="true">⌄</span>
         </label>
-        <details className="voice-settings">
-          <summary>Voice controls</summary>
-          <div className="voice-settings-panel">
-            <label className="settings-field">
-              <span>Assistant personality</span>
-              <select
-                aria-label="Assistant personality"
-                value={selectedPersonality}
-                onChange={changePersonality}
-              >
-                {PERSONALITIES.map((personality) => (
-                  <option key={personality.id} value={personality.id}>
-                    {personality.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="settings-field">
-              <span>Response length</span>
-              <select
-                aria-label="Response length"
-                value={selectedResponseLength}
-                onChange={changeResponseLength}
-              >
-                {RESPONSE_LENGTHS.map((preference) => (
-                  <option key={preference.id} value={preference.id}>
-                    {preference.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="settings-field">
-              <span>Browser voice</span>
-              <select
-                aria-label="Browser voice"
-                value={voicePreferences.voiceURI}
-                disabled={availableVoices.length === 0}
-                onChange={(event) =>
-                  updateVoicePreference("voiceURI", event.target.value)
-                }
-              >
-                <option value="">Browser default</option>
-                {availableVoices.map((voice) => (
-                  <option key={voice.voiceURI} value={voice.voiceURI}>
-                    {voice.name} ({voice.lang})
-                  </option>
-                ))}
-              </select>
-            </label>
-            {availableVoices.length === 0 && (
-              <p className="settings-note">
-                Browser voices are not available yet; the default voice will be used.
-              </p>
-            )}
-            {availableVoices.length > 0 &&
-              !availableVoices.some((voice) =>
-                voiceSupportsLanguage(voice, language.code)
-              ) && (
-                <p className="settings-note">
-                  No installed {language.label} voice was found; the browser default will be used.
-                </p>
-              )}
-            {voicePreferences.voiceURI &&
-              availableVoices.length > 0 &&
-              !availableVoices.some(
-                (voice) => voice.voiceURI === voicePreferences.voiceURI
-              ) && (
-                <p className="settings-note">
-                  The saved voice is unavailable. The browser default will be used.
-                </p>
-              )}
-            <label className="settings-range">
-              <span>
-                Speech speed <output>{voicePreferences.rate.toFixed(1)}x</output>
-              </span>
-              <input
-                aria-label="Speech speed"
-                type="range"
-                min="0.5"
-                max="2"
-                step="0.1"
-                value={voicePreferences.rate}
-                onChange={(event) =>
-                  updateVoicePreference("rate", Number(event.target.value))
-                }
-              />
-            </label>
-            <label className="settings-range">
-              <span>
-                Pitch <output>{voicePreferences.pitch.toFixed(1)}</output>
-              </span>
-              <input
-                aria-label="Speech pitch"
-                type="range"
-                min="0"
-                max="2"
-                step="0.1"
-                value={voicePreferences.pitch}
-                onChange={(event) =>
-                  updateVoicePreference("pitch", Number(event.target.value))
-                }
-              />
-            </label>
-            <label className="settings-range">
-              <span>
-                Volume <output>{Math.round(voicePreferences.volume * 100)}%</output>
-              </span>
-              <input
-                aria-label="Speech volume"
-                type="range"
-                min="0"
-                max="1"
-                step="0.05"
-                value={voicePreferences.volume}
-                onChange={(event) =>
-                  updateVoicePreference("volume", Number(event.target.value))
-                }
-              />
-            </label>
-            <label className="settings-range">
-              <span>
-                Pause before sending{" "}
-                <output>
-                  {(voicePreferences.silenceDelayMs / 1000).toFixed(2)}s
-                </output>
-              </span>
-              <input
-                aria-label="Pause before sending"
-                type="range"
-                min="500"
-                max="3000"
-                step="250"
-                value={voicePreferences.silenceDelayMs}
-                onChange={(event) =>
-                  updateVoicePreference(
-                    "silenceDelayMs",
-                    Number(event.target.value)
-                  )
-                }
-              />
-            </label>
-            <label className="settings-toggle">
-              <input
-                type="checkbox"
-                checked={voicePreferences.autoListenEnabled}
-                onChange={(event) =>
-                  updateVoicePreference(
-                    "autoListenEnabled",
-                    event.target.checked
-                  )
-                }
-              />
-              <span>Resume listening after replies</span>
-            </label>
-            <label className="settings-toggle">
-              <input
-                type="checkbox"
-                checked={autoDetectLanguage}
-                onChange={(event) => {
-                  const checked = event.target.checked;
-                  autoDetectLanguageRef.current = checked;
-                  setAutoDetectLanguage(checked);
-                  updateVoicePreference("autoDetectLanguage", checked);
-                }}
-              />
-              <span>Auto-detect reply language</span>
-            </label>
-            <p className="settings-note">
-              Clear Malayalam or Hindi scripts are detected; otherwise NOVA follows the selected language. Turn this off to always use the selected language for replies and speech.
-            </p>
-            <label className="settings-toggle">
-              <input
-                type="checkbox"
-                checked={webSearchEnabled}
-                onChange={(event) => {
-                  const checked = event.target.checked;
-                  webSearchEnabledRef.current = checked;
-                  setWebSearchEnabled(checked);
-                  updateVoicePreference("webSearchEnabled", checked);
-                }}
-              />
-              <span>Use live web search for answers</span>
-            </label>
-            <p className="settings-note">
-              Search uses the optional server-side Tavily key. Search results appear as links.
-            </p>
-            {voicePreferencesError && (
-              <p className="settings-error" role="alert">
-                {voicePreferencesError}
-              </p>
-            )}
-          </div>
-        </details>
+        <VoiceSettingsPanel
+          language={language}
+          selectedPersonality={selectedPersonality}
+          onChangePersonality={changePersonality}
+          selectedResponseLength={selectedResponseLength}
+          onChangeResponseLength={changeResponseLength}
+          voicePreferences={voicePreferences}
+          availableVoices={availableVoices}
+          voiceSupportsLanguage={voiceSupportsLanguage}
+          onUpdateVoicePreference={updateVoicePreference}
+          autoDetectLanguage={autoDetectLanguage}
+          onToggleAutoDetectLanguage={(checked) => {
+            autoDetectLanguageRef.current = checked;
+            setAutoDetectLanguage(checked);
+            updateVoicePreference("autoDetectLanguage", checked);
+          }}
+          webSearchEnabled={webSearchEnabled}
+          onToggleWebSearch={(checked) => {
+            webSearchEnabledRef.current = checked;
+            setWebSearchEnabled(checked);
+            updateVoicePreference("webSearchEnabled", checked);
+          }}
+          voicePreferencesError={voicePreferencesError}
+        />
       </header>
 
-      <section className="history-panel" aria-label="Conversation history">
-        <div className="history-heading">
-          <div>
-            <p className="eyebrow">YOUR HISTORY</p>
-            <h2>Conversations</h2>
-          </div>
-          <div className="history-actions">
-            <button type="button" onClick={startNewConversation}>
-              New
-            </button>
-            <button
-              type="button"
-              onClick={clearAllHistory}
-              disabled={conversationData.conversations.length === 0}
-            >
-              Clear all
-            </button>
-          </div>
-        </div>
-        <label className="history-search">
-          <span className="sr-only">Search conversations and messages</span>
-          <input
-            type="search"
-            placeholder="Search conversations..."
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-          />
-        </label>
-        {visibleConversations.length === 0 ? (
-          <p className="history-empty">
-            {conversationData.conversations.length
-              ? "No conversations match your search."
-              : "Your saved conversations will appear here."}
-          </p>
-        ) : (
-          <ul className="conversation-list">
-            {visibleConversations.map((conversation) => (
-              <li
-                className={`history-item ${
-                  conversation.id === conversationData.activeConversationId
-                    ? "history-item-active"
-                    : ""
-                }`}
-                key={conversation.id}
-              >
-                {renamingId === conversation.id ? (
-                  <form
-                    className="rename-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      saveRename(conversation.id);
-                    }}
-                  >
-                    <input
-                      aria-label="Conversation title"
-                      value={renameDraft}
-                      onChange={(event) => setRenameDraft(event.target.value)}
-                      autoFocus
-                    />
-                    <button type="submit" disabled={!renameDraft.trim()}>
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRenamingId(null)}
-                    >
-                      Cancel
-                    </button>
-                  </form>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="history-conversation"
-                      aria-pressed={
-                        conversation.id === conversationData.activeConversationId
-                      }
-                      onClick={() => selectConversation(conversation)}
-                    >
-                      <span className="history-title">{conversation.title}</span>
-                      <span className="history-meta">
-                        {conversation.messages.length} messages
-                      </span>
-                    </button>
-                    <div className="history-item-actions">
-                      <button
-                        type="button"
-                        onClick={() => beginRename(conversation)}
-                        aria-label={`Rename ${conversation.title}`}
-                      >
-                        Rename
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteConversation(conversation)}
-                        aria-label={`Delete ${conversation.title}`}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <HistoryPanel
+        conversationsCount={conversationData.conversations.length}
+        visibleConversations={visibleConversations}
+        activeConversationId={conversationData.activeConversationId}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        renamingId={renamingId}
+        renameDraft={renameDraft}
+        onRenameDraftChange={setRenameDraft}
+        onStartNewConversation={startNewConversation}
+        onClearAllHistory={clearAllHistory}
+        onSelectConversation={selectConversation}
+        onBeginRename={beginRename}
+        onSaveRename={saveRename}
+        onCancelRename={() => setRenamingId(null)}
+        onDeleteConversation={deleteConversation}
+      />
 
       <section className="assistant-panel" aria-live="polite">
         <div className={`orb-wrap orb-${status}`} aria-hidden="true">
@@ -1475,93 +1217,18 @@ function App() {
             Send
           </button>
         </form>
-        <div className="messages" ref={conversationRef}>
-          {messages.length === 0 ? (
-            <div className="empty-state">
-              <span className="sparkle" aria-hidden="true">✦</span>
-              <p>
-                {activeConversation
-                  ? "Your conversation will appear here."
-                  : "Start a new conversation or tap the mic to begin."}
-              </p>
-            </div>
-          ) : (
-            messages.map((message, index) => (
-              <article
-                className={`message message-${message.role}`}
-                key={`${index}-${message.role}`}
-              >
-                {message.role === "assistant" && (
-                  <span className="message-avatar" aria-hidden="true">
-                    <span />
-                  </span>
-                )}
-                <div className="message-content">
-                  <p>
-                    {message.content ||
-                      (isGenerating &&
-                      conversationData.activeConversationId ===
-                        streamConversationIdRef.current &&
-                      message.role === "assistant"
-                        ? "…"
-                        : "")}
-                  </p>
-                  {message.sources?.length > 0 && (
-                    <div className="message-sources" aria-label="Live web sources">
-                      <span>LIVE SOURCES</span>
-                      <ul>
-                        {message.sources.map((source) => (
-                          <li key={source.number}>
-                            <a
-                              href={source.url}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              [{source.number}] {source.title}
-                            </a>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                  {message.content && (
-                    <div className="message-actions">
-                      <button
-                        type="button"
-                        onClick={() => copyMessage(message.content, index)}
-                        aria-label={`Copy ${message.role} message`}
-                      >
-                        {copiedMessageIndex === index ? "Copied" : "Copy"}
-                      </button>
-                      {message.role === "assistant" && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => replayMessage(message.content)}
-                            disabled={isGenerating}
-                            aria-label="Replay assistant message"
-                          >
-                            Replay
-                          </button>
-                          {index === messages.length - 1 && (
-                            <button
-                              type="button"
-                              onClick={regenerateLastResponse}
-                              disabled={isGenerating}
-                              aria-label="Regenerate assistant response"
-                            >
-                              Regenerate
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </article>
-            ))
-          )}
-        </div>
+        <MessageList
+          messages={messages}
+          activeConversation={activeConversation}
+          activeConversationId={conversationData.activeConversationId}
+          streamConversationId={streamConversationIdRef.current}
+          isGenerating={isGenerating}
+          copiedMessageIndex={copiedMessageIndex}
+          onCopyMessage={copyMessage}
+          onReplayMessage={replayMessage}
+          onRegenerateLastResponse={regenerateLastResponse}
+          containerRef={conversationRef}
+        />
       </section>
 
       <footer className="footer">
