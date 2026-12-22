@@ -573,7 +573,7 @@ function App() {
             ? "rate_limit"
             : ERROR_MESSAGES[result.error]
               ? result.error
-              : "api"
+              : result.error || `http_${response.status}`
         );
       }
       await consumeChatStream(

@@ -64,7 +64,7 @@ export function getSpeechRecognitionErrorMessage(errorCode) {
     case "aborted":
       return ERROR_MESSAGES.stt_aborted;
     default:
-      return ERROR_MESSAGES.network;
+      return `${ERROR_MESSAGES.network} (STT: ${errorCode || "unknown"})`;
   }
 }
 
@@ -73,11 +73,17 @@ export function getSpeechRecognitionErrorMessage(errorCode) {
  */
 export function getChatRequestErrorMessage(requestError) {
   if (requestError instanceof TypeError) {
-    return ERROR_MESSAGES.network;
+    const detail = requestError.message ? ` (${requestError.message})` : "";
+    return `${ERROR_MESSAGES.network}${detail}`;
   }
   const code = requestError?.message;
   if (typeof code === "string" && ERROR_MESSAGES[code]) {
     return ERROR_MESSAGES[code];
   }
-  return ERROR_MESSAGES.api;
+  if (typeof code === "string" && code.startsWith("http_")) {
+    return `${ERROR_MESSAGES.api} (HTTP ${code.slice(5)})`;
+  }
+  return typeof code === "string" && code
+    ? `${ERROR_MESSAGES.api} (${code})`
+    : ERROR_MESSAGES.api;
 }

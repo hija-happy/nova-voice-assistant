@@ -218,6 +218,15 @@ export default async function handler(request, response) {
     return response.status(503).json({ error: "service_unavailable" });
   }
 
+  let parsedBody = request.body;
+  if (typeof parsedBody === "string") {
+    try {
+      parsedBody = JSON.parse(parsedBody);
+    } catch {
+      return response.status(400).json({ error: "invalid_request" });
+    }
+  }
+
   const {
     message,
     history,
@@ -226,7 +235,7 @@ export default async function handler(request, response) {
     autoDetectLanguage,
     personality = DEFAULT_PERSONALITY,
     responseLength = DEFAULT_RESPONSE_LENGTH,
-  } = request.body || {};
+  } = parsedBody || {};
   if (
     typeof message !== "string" ||
     !message.trim() ||

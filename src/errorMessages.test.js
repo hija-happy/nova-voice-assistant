@@ -33,14 +33,14 @@ test("maps speech recognition errors to specific user-facing messages", () => {
   );
   assert.equal(
     getSpeechRecognitionErrorMessage("unknown-code"),
-    ERROR_MESSAGES.network
+    `${ERROR_MESSAGES.network} (STT: unknown-code)`
   );
 });
 
 test("maps chat request errors to network, known code, or generic API message", () => {
   assert.equal(
     getChatRequestErrorMessage(new TypeError("Failed to fetch")),
-    ERROR_MESSAGES.network
+    `${ERROR_MESSAGES.network} (Failed to fetch)`
   );
   assert.equal(
     getChatRequestErrorMessage(new Error("rate_limit")),
@@ -51,7 +51,11 @@ test("maps chat request errors to network, known code, or generic API message", 
     ERROR_MESSAGES.incomplete_stream
   );
   assert.equal(
+    getChatRequestErrorMessage(new Error("http_500")),
+    `${ERROR_MESSAGES.api} (HTTP 500)`
+  );
+  assert.equal(
     getChatRequestErrorMessage(new Error("something_unexpected")),
-    ERROR_MESSAGES.api
+    `${ERROR_MESSAGES.api} (something_unexpected)`
   );
 });
