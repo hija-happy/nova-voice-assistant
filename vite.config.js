@@ -61,7 +61,7 @@ function localChatApi() {
           let size = 0;
           for await (const chunk of request) {
             size += chunk.length;
-            if (size > 65536) {
+            if (size > 262144) {
               apiResponse.status(413).json({ error: "invalid_request" });
               return;
             }

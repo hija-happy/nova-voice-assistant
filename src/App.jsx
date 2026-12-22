@@ -25,6 +25,11 @@ import {
   RESPONSE_LENGTHS,
   isResponseLength,
 } from "./responseLength.js";
+import {
+  ERROR_MESSAGES,
+  getChatRequestErrorMessage,
+  getSpeechRecognitionErrorMessage,
+} from "./errorMessages.js";
 
 const LANGUAGES = [
   { code: "en-US", label: "English" },
@@ -33,30 +38,6 @@ const LANGUAGES = [
 ];
 const SILENCE_SUBMIT_DELAY_MS = 1000;
 const EMPTY_MESSAGES = [];
-
-const ERROR_MESSAGES = {
-  not_allowed: "Microphone access is blocked. Allow microphone access in your browser settings.",
-  no_microphone: "I can't access a microphone. Check your device and browser settings.",
-  unsupported: "Speech recognition is not supported in this browser. Try Chrome on desktop or Android.",
-  no_speech: "I didn't catch that. Tap the microphone and try again.",
-  api: "I couldn't reach Nova's AI service just now. Please try again.",
-  service_unavailable: "GEMINI_API_KEY is missing. Add it to .env and restart the local server.",
-  invalid_api_key: "Google rejected the API key. Check GEMINI_API_KEY in .env.",
-  model_unavailable: "The configured Gemini model is unavailable. Try again later.",
-  upstream_error: "Nova's AI service returned an unexpected response. Please try again.",
-  network_error: "The local server couldn't reach Gemini. Check the computer's connection and try again.",
-  rate_limit: "Nova is getting a lot of requests. Please wait a moment and try again.",
-  network: "A network issue interrupted the request. Check your connection and try again.",
-  incomplete_stream: "The connection ended before Nova finished. The partial reply is shown; please try again.",
-  malformed_stream: "Nova's response stream was interrupted. Please try again.",
-  empty_stream: "Nova didn't return a reply. Please try again.",
-  stream_unsupported: "This browser can't read streaming replies. Please use a recent browser.",
-  speech_unsupported: "Speech output isn't supported in this browser.",
-  speech_failed: "Nova couldn't speak this reply. Check your browser audio settings.",
-  search_not_configured: "Live search isn't configured on this deployment. Add TAVILY_API_KEY or turn off web search.",
-  search_unavailable: "Live search is temporarily unavailable; this answer may not reflect current information.",
-  search_no_results: "I couldn't find useful live sources, so this answer may not reflect current information.",
-};
 
 function getSpeechRecognition() {
   return window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -593,17 +574,9 @@ function App() {
       if (controller.signal.aborted || requestError.name === "AbortError") return;
       if (responseId !== responseIdRef.current) return;
 
-      const message =
-        requestError instanceof TypeError
-          ? ERROR_MESSAGES.network
-          : ERROR_MESSAGES[requestError.message] || ERROR_MESSAGES.api;
-      setError(message);
+      setError(getChatRequestErrorMessage(requestError));
       removeEmptyAssistantMessage(conversationId);
-      const finalFragment = streamSpeechBufferRef.current.trim();
       streamSpeechBufferRef.current = "";
-      if (finalFragment) {
-        enqueueSpeechSentence(finalFragment, responseId, speechLanguage);
-      }
       streamFinishedRef.current = true;
       processSpeechQueue(responseId, speechLanguage);
     } finally {
@@ -675,13 +648,7 @@ function App() {
         recognitionErrorRef.current = true;
         setListeningMode(false);
         clearSilenceTimeout();
-        const message =
-          event.error === "not-allowed" || event.error === "service-not-allowed"
-            ? ERROR_MESSAGES.not_allowed
-            : event.error === "audio-capture"
-              ? ERROR_MESSAGES.no_microphone
-              : ERROR_MESSAGES.network;
-        setError(message);
+        setError(getSpeechRecognitionErrorMessage(event.error));
         setStatus("idle");
       };
 
