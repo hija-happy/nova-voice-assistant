@@ -28,6 +28,32 @@ function localChatApi() {
             response.end(JSON.stringify(payload));
             return this;
           },
+          write(chunk) {
+            response.statusCode = this.statusCode;
+            return response.write(chunk);
+          },
+          end() {
+            response.end();
+            return this;
+          },
+          flushHeaders() {
+            response.flushHeaders?.();
+          },
+          on(event, listener) {
+            response.on(event, listener);
+            return this;
+          },
+          off(event, listener) {
+            response.off?.(event, listener);
+            return this;
+          },
+          removeListener(event, listener) {
+            response.removeListener?.(event, listener);
+            return this;
+          },
+          get writableEnded() {
+            return response.writableEnded;
+          },
         };
 
         try {
@@ -63,6 +89,9 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   if (!process.env.GEMINI_API_KEY && env.GEMINI_API_KEY) {
     process.env.GEMINI_API_KEY = env.GEMINI_API_KEY;
+  }
+  if (!process.env.TAVILY_API_KEY && env.TAVILY_API_KEY) {
+    process.env.TAVILY_API_KEY = env.TAVILY_API_KEY;
   }
 
   return {
