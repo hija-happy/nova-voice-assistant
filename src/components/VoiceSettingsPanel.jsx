@@ -175,6 +175,16 @@ export default function VoiceSettingsPanel({
         <label className="settings-toggle">
           <input
             type="checkbox"
+            checked={voicePreferences.bargeInEnabled}
+            onChange={(event) =>
+              onUpdateVoicePreference("bargeInEnabled", event.target.checked)
+            }
+          />
+          <span>Interrupt Nova by speaking (best with headphones)</span>
+        </label>
+        <label className="settings-toggle">
+          <input
+            type="checkbox"
             checked={autoDetectLanguage}
             onChange={(event) => onToggleAutoDetectLanguage(event.target.checked)}
           />

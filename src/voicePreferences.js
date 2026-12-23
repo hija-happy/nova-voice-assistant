@@ -4,6 +4,7 @@ const SUPPORTED_PREFERENCE_LANGUAGES = new Set(["en-US", "ml-IN", "hi-IN"]);
 
 export const DEFAULT_VOICE_PREFERENCES = {
   autoListenEnabled: true,
+  bargeInEnabled: false,
   voiceURI: "",
   rate: 1,
   pitch: 1,
@@ -19,6 +20,7 @@ function isValidPreferences(preferences) {
     preferences !== null &&
     typeof preferences === "object" &&
     typeof preferences.autoListenEnabled === "boolean" &&
+    typeof preferences.bargeInEnabled === "boolean" &&
     typeof preferences.voiceURI === "string" &&
     Number.isFinite(preferences.rate) &&
     preferences.rate >= 0.5 &&

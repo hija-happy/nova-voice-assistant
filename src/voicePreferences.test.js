@@ -30,6 +30,7 @@ test("persists valid voice preferences", () => {
   const preferences = {
     ...DEFAULT_VOICE_PREFERENCES,
     autoListenEnabled: false,
+    bargeInEnabled: true,
     voiceURI: "browser-voice",
     rate: 1.25,
     pitch: 0.9,
