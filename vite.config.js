@@ -7,7 +7,10 @@ function localChatApi() {
     configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
         const path = request.url?.split("?")[0];
-        if (path !== "/api/chat" && path !== "/api/chat/") {
+        const isChat = path === "/api/chat" || path === "/api/chat/";
+        const isTranscribe =
+          path === "/api/transcribe" || path === "/api/transcribe/";
+        if (!isChat && !isTranscribe) {
           next();
           return;
         }
@@ -57,11 +60,12 @@ function localChatApi() {
         };
 
         try {
+          const maxBytes = isTranscribe ? 5 * 1024 * 1024 : 262144;
           const chunks = [];
           let size = 0;
           for await (const chunk of request) {
             size += chunk.length;
-            if (size > 262144) {
+            if (size > maxBytes) {
               apiResponse.status(413).json({ error: "invalid_request" });
               return;
             }
@@ -74,7 +78,10 @@ function localChatApi() {
             request.body = null;
           }
 
-          await import("./api/chat.js").then(({ default: handler }) =>
+          const modulePath = isTranscribe
+            ? "./api/transcribe.js"
+            : "./api/chat.js";
+          await import(modulePath).then(({ default: handler }) =>
             handler(request, apiResponse)
           );
         } catch (error) {

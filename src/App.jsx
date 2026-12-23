@@ -32,6 +32,12 @@ import {
   getChatRequestErrorMessage,
   getSpeechRecognitionErrorMessage,
 } from "./errorMessages.js";
+import {
+  blobToBase64,
+  getMicrophoneAccessErrorMessage,
+  getSupportedAudioMimeType,
+  shouldFallbackFromSpeechError,
+} from "./audioRecorder.js";
 
 const LANGUAGES = [
   { code: "en-US", label: "English" },
@@ -80,6 +86,7 @@ function App() {
   const [status, setStatus] = useState("idle");
   const [isGenerating, setIsGenerating] = useState(false);
   const [autoListen, setAutoListen] = useState(false);
+  const [audioFallbackMode, setAudioFallbackMode] = useState(false);
   const [autoDetectLanguage, setAutoDetectLanguage] = useState(
     initialVoicePreferences.preferences.autoDetectLanguage
   );
@@ -129,6 +136,11 @@ function App() {
   const messages = activeConversation?.messages || EMPTY_MESSAGES;
   const recognitionRef = useRef(null);
   const bargeInRecognitionRef = useRef(null);
+  const audioFallbackRef = useRef(false);
+  const mediaRecorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const discardRecordingRef = useRef(false);
   const utteranceRef = useRef(null);
   const requestInFlightRef = useRef(false);
   const responseAbortControllerRef = useRef(null);
@@ -170,6 +182,29 @@ function App() {
     }
   }
 
+  function stopMediaStream() {
+    if (mediaStreamRef.current) {
+      for (const track of mediaStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      mediaStreamRef.current = null;
+    }
+  }
+
+  function abortMediaRecording() {
+    discardRecordingRef.current = true;
+    audioChunksRef.current = [];
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        // Ignore stop errors if recorder already ended.
+      }
+    }
+    mediaRecorderRef.current = null;
+    stopMediaStream();
+  }
+
   function stopBargeInListener() {
     if (bargeInRecognitionRef.current) {
       bargeInRecognitionRef.current.onresult = null;
@@ -182,6 +217,7 @@ function App() {
 
   function startBargeInListener(responseId) {
     if (
+      audioFallbackRef.current ||
       !listeningRef.current ||
       !voicePreferencesRef.current.bargeInEnabled ||
       bargeInRecognitionRef.current ||
@@ -320,6 +356,7 @@ function App() {
         recognitionRef.current.onerror = null;
         recognitionRef.current.abort();
       }
+      abortMediaRecording();
       stopBargeInListener();
       cancelSpeech();
     },
@@ -430,7 +467,11 @@ function App() {
     }
 
     setStatus("idle");
-    if (listeningRef.current && voicePreferencesRef.current.autoListenEnabled) {
+    if (
+      !audioFallbackRef.current &&
+      listeningRef.current &&
+      voicePreferencesRef.current.autoListenEnabled
+    ) {
       startListening(true);
     } else if (listeningRef.current) {
       setListeningMode(false);
@@ -693,11 +734,130 @@ function App() {
     }
   }
 
+  async function transcribeAndSendAudio(audioBlob, mimeType) {
+    setIsGenerating(true);
+    setStatus("thinking");
+    setError("");
+
+    try {
+      const audioBase64 = await blobToBase64(audioBlob);
+      const response = await fetch("/api/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          audioBase64,
+          mimeType,
+          language: language.code,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (data.error === "empty_transcript") {
+          setIsGenerating(false);
+          setStatus("idle");
+          setError(ERROR_MESSAGES.no_speech);
+          return;
+        }
+        throw new Error(
+          ERROR_MESSAGES[data.error]
+            ? data.error
+            : data.error || `http_${response.status}`
+        );
+      }
+
+      const spokenText = typeof data.transcript === "string" ? data.transcript.trim() : "";
+      if (!spokenText) {
+        setIsGenerating(false);
+        setStatus("idle");
+        setError(ERROR_MESSAGES.no_speech);
+        return;
+      }
+
+      setIsGenerating(false);
+      void sendMessage(spokenText);
+    } catch (transcribeError) {
+      setIsGenerating(false);
+      setStatus("idle");
+      setError(getChatRequestErrorMessage(transcribeError));
+    }
+  }
+
+  async function startAudioRecording(preserveError = false) {
+    if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder !== "function") {
+      setListeningMode(false);
+      setStatus("idle");
+      setError(ERROR_MESSAGES.unsupported);
+      return;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") return;
+
+    cancelSpeech();
+    if (!preserveError) setError("");
+    setTranscript("");
+    discardRecordingRef.current = false;
+    audioChunksRef.current = [];
+    setListeningMode(true);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!listeningRef.current) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+
+      mediaStreamRef.current = stream;
+      const mimeType = getSupportedAudioMimeType();
+      const recorder = mimeType
+        ? new window.MediaRecorder(stream, { mimeType })
+        : new window.MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const chunks = audioChunksRef.current;
+        const resolvedMimeType = recorder.mimeType || mimeType || "audio/webm";
+        audioChunksRef.current = [];
+        mediaRecorderRef.current = null;
+        stopMediaStream();
+
+        if (discardRecordingRef.current || chunks.length === 0) {
+          if (!discardRecordingRef.current) {
+            setError(ERROR_MESSAGES.no_speech);
+          }
+          setStatus("idle");
+          return;
+        }
+
+        const audioBlob = new Blob(chunks, { type: resolvedMimeType });
+        void transcribeAndSendAudio(audioBlob, resolvedMimeType);
+      };
+
+      recorder.start();
+      setStatus("listening");
+    } catch (recordingError) {
+      stopMediaStream();
+      mediaRecorderRef.current = null;
+      setListeningMode(false);
+      setStatus("idle");
+      setError(getMicrophoneAccessErrorMessage(recordingError, ERROR_MESSAGES));
+    }
+  }
+
   function startListening(preserveError = false) {
+    if (audioFallbackRef.current) {
+      void startAudioRecording(preserveError);
+      return;
+    }
     const SpeechRecognition = getSpeechRecognition();
     if (!SpeechRecognition) {
-      setListeningMode(false);
-      setError(ERROR_MESSAGES.unsupported);
+      audioFallbackRef.current = true;
+      setAudioFallbackMode(true);
+      void startAudioRecording(preserveError);
       return;
     }
     if (listeningRef.current && recognitionRef.current) return;
@@ -748,6 +908,24 @@ function App() {
       recognition.onerror = (event) => {
         if (event.error === "no-speech") return;
 
+        if (shouldFallbackFromSpeechError(event.error)) {
+          if (recognitionRef.current === recognition) {
+            recognitionRef.current = null;
+          }
+          recognition.onend = null;
+          recognition.onerror = null;
+          try {
+            recognition.abort();
+          } catch {
+            // Ignore abort errors when switching to MediaRecorder fallback.
+          }
+          clearSilenceTimeout();
+          audioFallbackRef.current = true;
+          setAudioFallbackMode(true);
+          void startAudioRecording(true);
+          return;
+        }
+
         recognitionErrorRef.current = true;
         setListeningMode(false);
         clearSilenceTimeout();
@@ -797,6 +975,11 @@ function App() {
       setListeningMode(false);
       clearSilenceTimeout();
       submitAfterSilenceRef.current = false;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        discardRecordingRef.current = false;
+        mediaRecorderRef.current.stop();
+        return;
+      }
       recognitionRef.current?.stop();
       return;
     }
@@ -815,6 +998,7 @@ function App() {
       recognitionRef.current.abort();
       recognitionRef.current = null;
     }
+    abortMediaRecording();
     cancelSpeech();
     setStatus("idle");
     setTranscript("");
@@ -844,6 +1028,7 @@ function App() {
     setStatus("idle");
     if (
       resumeListening &&
+      !audioFallbackRef.current &&
       listeningRef.current &&
       voicePreferencesRef.current.autoListenEnabled
     ) {
@@ -864,6 +1049,7 @@ function App() {
       recognitionRef.current.abort();
       recognitionRef.current = null;
     }
+    abortMediaRecording();
     cancelSpeech();
     setTranscript("");
     setStatus("idle");
@@ -883,6 +1069,7 @@ function App() {
       recognitionRef.current.abort();
       recognitionRef.current = null;
     }
+    abortMediaRecording();
     cancelSpeech();
     setTranscript("");
     setMessageDraft("");
@@ -1181,12 +1368,14 @@ function App() {
             {status === "idle"
               ? "Tap once to start hands-free talk & pause."
               : status === "listening"
-                ? autoListen && voicePreferences.autoListenEnabled
-                  ? "Hands-free active — speak naturally, pause to send."
-                  : "Speak naturally. I'll send after a short pause."
+                ? audioFallbackMode
+                  ? "Recording — tap the mic again when you finish speaking."
+                  : autoListen && voicePreferences.autoListenEnabled
+                    ? "Hands-free active — speak naturally, pause to send."
+                    : "Speak naturally. I'll send after a short pause."
                 : status === "thinking"
                   ? "Putting a thought together…"
-                  : voicePreferences.bargeInEnabled && autoListen
+                  : voicePreferences.bargeInEnabled && autoListen && !audioFallbackMode
                     ? "Speaking — start talking to interrupt."
                     : "One moment, I'm speaking."}
           </p>
@@ -1213,9 +1402,11 @@ function App() {
         </button>
         <span className="mic-hint">
           {autoListen
-            ? status === "listening"
-              ? "PAUSE TO SEND"
-              : "TAP MIC TO STOP"
+            ? audioFallbackMode
+              ? "TAP MIC TO SEND"
+              : status === "listening"
+                ? "PAUSE TO SEND"
+                : "TAP MIC TO STOP"
             : "TAP MIC TO START"}
         </span>
 

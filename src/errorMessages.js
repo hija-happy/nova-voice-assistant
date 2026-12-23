@@ -38,6 +38,9 @@ export const ERROR_MESSAGES = {
   speech_unsupported: "Speech output isn't supported in this browser.",
   speech_failed:
     "Nova couldn't speak this reply. Check your browser audio settings.",
+  recording_failed:
+    "Could not start audio recording. Check your microphone and browser permissions.",
+  empty_transcript: "I didn't catch that. Tap the microphone and try again.",
   search_not_configured:
     "Live search isn't configured on this deployment. Add TAVILY_API_KEY or turn off web search.",
   search_unavailable:
